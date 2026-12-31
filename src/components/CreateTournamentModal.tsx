@@ -4,7 +4,10 @@ import type {
   BilateralConfig,
   BilateralFormatLeg,
   GroupCountOption,
+  PostGroupMode,
   SportType,
+  SuperStageConfig,
+  SuperStageEndMode,
   Team,
   TeamCountOption,
   Tournament,
@@ -62,7 +65,12 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
   const [maxOvers, setMaxOvers] = useState<number>(20);
   const [seriesIsTest, setSeriesIsTest] = useState<boolean>(false);
   const [seriesLegs, setSeriesLegs] = useState<1 | 2>(2);
-  const [qualifiersPerGroup, setQualifiersPerGroup] = useState<1 | 2 | 4>(2);
+  const [qualifiersPerGroup, setQualifiersPerGroup] = useState<1 | 2 | 3 | 4>(2);
+  const [postGroupMode, setPostGroupMode] = useState<PostGroupMode>('knockout');
+  const [superTeamCount, setSuperTeamCount] = useState<number>(4);
+  const [superLegs, setSuperLegs] = useState<1 | 2>(1);
+  const [superCarryForward, setSuperCarryForward] = useState<boolean>(false);
+  const [superEndMode, setSuperEndMode] = useState<SuperStageEndMode>('final');
   const [teams, setTeams] = useState<Team[]>(() => generateDefaultTeams(8, 2, 'cricket'));
   const [autoShuffleOnStart, setAutoShuffleOnStart] = useState(true);
 
@@ -118,16 +126,36 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
     setTeams(generateDefaultTeams(teamCount, groupCount, newSport));
   };
 
+  const syncSuperDefaults = (nextTeams: number, nextGroups: number, nextQualifiers: number) => {
+    const rawQual = Math.min(nextTeams, Math.max(2, nextGroups * nextQualifiers));
+    const preferred = [4, 6, 8].includes(rawQual)
+      ? rawQual
+      : rawQual >= 8
+        ? 8
+        : rawQual >= 6
+          ? 6
+          : 4;
+    setSuperTeamCount(Math.min(nextTeams, preferred));
+  };
+
   const handleTeamCountChange = (count: TeamCountOption) => {
     setTeamCount(count);
     const valid = getValidGroupCounts(count);
     const nextGroup = valid.includes(groupCount) ? groupCount : valid[0];
     setGroupCount(nextGroup);
+    const maxPerGroup = Math.floor(count / nextGroup);
+    const nextQual = qualifiersPerGroup > maxPerGroup ? (Math.max(1, Math.min(2, maxPerGroup)) as 1 | 2 | 3) : qualifiersPerGroup;
+    setQualifiersPerGroup(nextQual);
+    syncSuperDefaults(count, nextGroup, nextQual);
     setTeams(generateDefaultTeams(count, nextGroup, sport));
   };
 
   const handleGroupCountChange = (g: GroupCountOption) => {
     setGroupCount(g);
+    const maxPerGroup = Math.floor(teamCount / g);
+    const nextQual = qualifiersPerGroup > maxPerGroup ? (Math.max(1, Math.min(2, maxPerGroup)) as 1 | 2 | 3) : qualifiersPerGroup;
+    setQualifiersPerGroup(nextQual);
+    syncSuperDefaults(teamCount, g, nextQual);
     setTeams((prev) =>
       prev.map((t, idx) => ({
         ...t,
@@ -229,6 +257,17 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
       matches = generateGroupMatches(finalTeams, groupCount, sport, maxOvers);
     }
 
+    const superStageConfig: SuperStageConfig | undefined =
+      format === 'tournament' && postGroupMode === 'super'
+        ? {
+            label: `Super ${superTeamCount}`,
+            teamCount: Math.min(teamCount, superTeamCount),
+            legs: superLegs,
+            carryForwardPoints: superCarryForward,
+            endMode: superEndMode,
+          }
+        : undefined;
+
     const tournament: Tournament = {
       id: createId('tour'),
       name: name.trim() || getDefaultName(sport, format),
@@ -242,6 +281,8 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
       seriesLegs: format === 'tri-series' || format === 'four-team' ? seriesLegs : undefined,
       bilateralConfig,
       qualifiersPerGroup,
+      postGroupMode: format === 'tournament' ? postGroupMode : undefined,
+      superStageConfig,
       teams: finalTeams,
       matches,
       groupsLocked: true,
@@ -491,30 +532,7 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
               </div>
             )}
 
-            {/* Football qualifiers for Tournament */}
-            {format === 'tournament' && sport === 'football' && (
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Advancing Per Group
-                </label>
-                <div className="flex gap-2">
-                  {([1, 2] as const).map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => setQualifiersPerGroup(q)}
-                      className={`flex-1 rounded-xl border py-2.5 text-sm font-semibold transition ${
-                        qualifiersPerGroup === q
-                          ? 'border-sky-500 bg-sky-500/20 text-sky-300'
-                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
-                      }`}
-                    >
-                      Top {q} {q === 1 ? 'Team' : 'Teams'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Football qualifiers removed here — unified below for Tournament mode */}
           </div>
 
           {/* BILATERAL SERIES BUILDER */}
@@ -707,82 +725,258 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
             </div>
           )}
 
-          {/* Teams & Groups (only for full Tournament mode) */}
+          {/* Teams, Groups & Post-Group Stage (only for full Tournament mode) */}
           {format === 'tournament' && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Total Teams
-                </label>
-                <div className="flex gap-1.5">
-                  {TEAM_COUNTS.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => handleTeamCountChange(c)}
-                      className={`flex-1 rounded-xl border py-2 text-sm font-bold transition ${
-                        teamCount === c
-                          ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                          : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Number of Groups
-                </label>
-                <div className="flex gap-1.5">
-                  {GROUP_COUNTS.map((g) => {
-                    const disabled = !validGroups.includes(g);
-                    return (
-                      <button
-                        key={g}
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => handleGroupCountChange(g)}
-                        className={`flex-1 rounded-xl border py-2 text-sm font-bold transition ${
-                          disabled
-                            ? 'cursor-not-allowed border-slate-800/60 bg-slate-950/30 text-slate-600'
-                            : groupCount === g
-                              ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                              : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {g}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {sport === 'cricket' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Advancing Per Group
+                    Total Teams
                   </label>
-                  <div className="flex gap-2">
-                    {([1, 2] as const).map((q) => (
+                  <div className="flex gap-1.5">
+                    {TEAM_COUNTS.map((c) => (
                       <button
-                        key={q}
+                        key={c}
                         type="button"
-                        onClick={() => setQualifiersPerGroup(q)}
-                        className={`flex-1 rounded-xl border py-2 text-sm font-semibold transition ${
-                          qualifiersPerGroup === q
+                        onClick={() => handleTeamCountChange(c)}
+                        className={`flex-1 rounded-xl border py-2 text-sm font-bold transition ${
+                          teamCount === c
                             ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
+                            : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
                         }`}
                       >
-                        Top {q}
+                        {c}
                       </button>
                     ))}
                   </div>
                 </div>
-              )}
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Number of Groups
+                  </label>
+                  <div className="flex gap-1.5">
+                    {GROUP_COUNTS.map((g) => {
+                      const disabled = !validGroups.includes(g);
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => handleGroupCountChange(g)}
+                          className={`flex-1 rounded-xl border py-2 text-sm font-bold transition ${
+                            disabled
+                              ? 'cursor-not-allowed border-slate-800/60 bg-slate-950/30 text-slate-600'
+                              : groupCount === g
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    Advancing Per Group
+                  </label>
+                  <div className="flex gap-1.5">
+                    {([1, 2, 3] as const).map((q) => {
+                      const maxPerGroup = Math.floor(teamCount / groupCount);
+                      const disabled = q > maxPerGroup;
+                      return (
+                        <button
+                          key={q}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            setQualifiersPerGroup(q);
+                            syncSuperDefaults(teamCount, groupCount, q);
+                          }}
+                          className={`flex-1 rounded-xl border py-2 text-xs font-bold transition ${
+                            disabled
+                              ? 'cursor-not-allowed border-slate-800/60 bg-slate-950/30 text-slate-600'
+                              : qualifiersPerGroup === q
+                                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Top {q}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* After Group Stage: Direct Knockouts vs Customizable Super Stage */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                      After Group Stage
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Go straight to knockouts or play a customizable Super 4 / Super 6 / Super 8 round-robin
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setPostGroupMode('knockout')}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                        postGroupMode === 'knockout'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Direct Knockouts
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPostGroupMode('super');
+                        syncSuperDefaults(teamCount, groupCount, qualifiersPerGroup);
+                      }}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                        postGroupMode === 'super'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Super Stage (4 / 6 / 8)
+                    </button>
+                  </div>
+                </div>
+
+                {postGroupMode === 'super' && (
+                  <div className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-3">
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Super Stage Size
+                      </label>
+                      <div className="flex gap-1.5">
+                        {[4, 6, 8].map((sz) => {
+                          const disabled = sz > teamCount;
+                          return (
+                            <button
+                              key={sz}
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => {
+                                setSuperTeamCount(sz);
+                                if (sz >= 6 && superEndMode === 'final') setSuperEndMode('sf-final');
+                              }}
+                              className={`flex-1 rounded-xl border py-2 text-xs font-bold transition ${
+                                disabled
+                                  ? 'cursor-not-allowed border-slate-800/60 bg-slate-950/30 text-slate-600'
+                                  : superTeamCount === sz
+                                    ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+                              }`}
+                            >
+                              Super {sz}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Super Stage Rounds
+                      </label>
+                      <div className="flex gap-1.5">
+                        {([1, 2] as const).map((legs) => (
+                          <button
+                            key={legs}
+                            type="button"
+                            onClick={() => setSuperLegs(legs)}
+                            className={`flex-1 rounded-xl border py-2 text-xs font-bold transition ${
+                              superLegs === legs
+                                ? 'border-amber-500 bg-amber-500/20 text-amber-300'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600'
+                            }`}
+                          >
+                            {legs === 1 ? 'Single' : 'Double'} RR
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        After Super Stage
+                      </label>
+                      <select
+                        value={superEndMode}
+                        onChange={(e) => setSuperEndMode(e.target.value as SuperStageEndMode)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-amber-500"
+                      >
+                        <option value="final">Top 2 → Grand Final</option>
+                        <option value="sf-final">Top 4 → Semifinals + Final</option>
+                        <option value="none">Table Winner (No Knockout)</option>
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-3">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={superCarryForward}
+                          onChange={(e) => setSuperCarryForward(e.target.checked)}
+                          className="rounded border-slate-700 bg-slate-900 text-amber-500"
+                        />
+                        Carry forward group-stage results between qualified teams (skip replaying same-group rivals)
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {/* Live Format Flow Preview */}
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] font-semibold text-slate-300">
+                  <span className="text-slate-400">Flow:</span>
+                  <span className="rounded bg-slate-800 px-2 py-0.5 text-white">
+                    {teamCount} Teams
+                  </span>
+                  <span className="text-slate-500">→</span>
+                  <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                    {groupCount} Groups (~{Math.ceil(teamCount / groupCount)}/grp)
+                  </span>
+                  <span className="text-slate-500">→</span>
+                  <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-300">
+                    Top {qualifiersPerGroup}/grp ({Math.min(teamCount, groupCount * qualifiersPerGroup)} qual)
+                  </span>
+                  <span className="text-slate-500">→</span>
+                  {postGroupMode === 'super' ? (
+                    <>
+                      <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                        Super {Math.min(teamCount, superTeamCount)}
+                        {superCarryForward ? ' (Carry Fwd)' : ''}
+                      </span>
+                      <span className="text-slate-500">→</span>
+                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">
+                        {superEndMode === 'sf-final'
+                          ? 'SF + Final'
+                          : superEndMode === 'final'
+                            ? 'Grand Final'
+                            : 'Champion'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                      {Math.min(teamCount, groupCount * qualifiersPerGroup) <= 2
+                        ? 'Grand Final'
+                        : Math.min(teamCount, groupCount * qualifiersPerGroup) <= 4
+                          ? 'Semifinals + Final'
+                          : 'QF + SF + Final'}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

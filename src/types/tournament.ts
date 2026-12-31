@@ -18,7 +18,19 @@ export interface BilateralConfig {
   footballMatches?: number;
 }
 
-export type MatchStage = 'group' | 'qf' | 'sf' | 'final';
+export type PostGroupMode = 'knockout' | 'super';
+export type SuperStageEndMode = 'final' | 'sf-final' | 'none';
+
+export interface SuperStageConfig {
+  label: string; // e.g., 'Super 4', 'Super 6', 'Super 8'
+  teamCount: number; // 4, 6, 8, etc.
+  legs: 1 | 2;
+  carryForwardPoints: boolean;
+  endMode: SuperStageEndMode;
+  teamIds?: string[]; // locked qualified teams once Super Stage is generated
+}
+
+export type MatchStage = 'group' | 'super' | 'qf' | 'sf' | 'final';
 
 export interface Team {
   id: string;
@@ -122,11 +134,13 @@ export interface Tournament {
   seriesIsTest?: boolean; // used when tri-series or 4-team series is all Test matches
   seriesLegs?: 1 | 2; // single or double round-robin for tri-series / 4-team series
   bilateralConfig?: BilateralConfig;
-  qualifiersPerGroup: 1 | 2 | 4;
+  qualifiersPerGroup: 1 | 2 | 3 | 4;
+  postGroupMode?: PostGroupMode;
+  superStageConfig?: SuperStageConfig;
   teams: Team[];
   matches: Match[];
   groupsLocked?: boolean;
-  status: 'group' | 'knockout' | 'completed';
+  status: 'group' | 'super' | 'knockout' | 'completed';
   championTeamId?: string;
 }
 

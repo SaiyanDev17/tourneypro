@@ -15,13 +15,15 @@ export const KnockoutBracketView: React.FC<Props> = ({
   onOpenMatch,
 }) => {
   const teamMap = new Map<string, Team>(tournament.teams.map((t) => [t.id, t]));
-  const koMatches = tournament.matches.filter((m) => m.stage !== 'group');
+  const koMatches = tournament.matches.filter((m) => m.stage !== 'group' && m.stage !== 'super');
   const qfs = koMatches.filter((m) => m.stage === 'qf');
   const sfs = koMatches.filter((m) => m.stage === 'sf');
   const finals = koMatches.filter((m) => m.stage === 'final');
 
   const groupMatches = tournament.matches.filter((m) => m.stage === 'group');
   const completedGroupCount = groupMatches.filter((m) => m.status === 'completed').length;
+  const superMatches = tournament.matches.filter((m) => m.stage === 'super');
+  const completedSuperCount = superMatches.filter((m) => m.status === 'completed').length;
   const champion = tournament.championTeamId ? teamMap.get(tournament.championTeamId) : undefined;
 
   const renderMatchCard = (m: Match) => {
@@ -152,7 +154,9 @@ export const KnockoutBracketView: React.FC<Props> = ({
         <div>
           <h3 className="font-bold text-white">Knockout Stage</h3>
           <p className="text-xs text-slate-400">
-            Group progress: {completedGroupCount} / {groupMatches.length} matches completed
+            {tournament.postGroupMode === 'super' && superMatches.length > 0
+              ? `${tournament.superStageConfig?.label || 'Super Stage'} progress: ${completedSuperCount} / ${superMatches.length} matches completed`
+              : `Group progress: ${completedGroupCount} / ${groupMatches.length} matches completed`}
           </p>
         </div>
         <button

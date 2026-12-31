@@ -14,6 +14,7 @@ import {
   Rows2,
   Settings,
   Shuffle,
+  Sparkles,
   Trash2,
   Trophy,
   Users,
@@ -25,10 +26,13 @@ import { KnockoutBracketView } from './components/KnockoutBracketView';
 import { MatchCenterModal } from './components/MatchCenterModal';
 import { PlayerRankingsView } from './components/PlayerRankingsView';
 import { SettingsModal } from './components/SettingsModal';
-import type { Match, Tournament } from './types/tournament';
+import { SuperStageView } from './components/SuperStageView';
+import type { Match, SuperStageConfig, Tournament } from './types/tournament';
 import {
   formatMatchResult,
   generateKnockoutMatches,
+  generateKnockoutsFromSuperStage,
+  generateSuperStageMatches,
   getMatchFormatBadge,
   GROUP_LABELS,
   propagateKnockoutWinners,
@@ -78,9 +82,9 @@ export function App() {
   });
   const [cloudSynced, setCloudSynced] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'tables' | 'matches' | 'knockouts' | 'players'>(
-    'tables'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'tables' | 'matches' | 'super' | 'knockouts' | 'players'
+  >('tables');
   const [matchFilter, setMatchFilter] = useState<'all' | 'scheduled' | 'completed'>('all');
   const [groupFilter, setGroupFilter] = useState<'all' | number>('all');
   const [formatFilter, setFormatFilter] = useState<string>('all');
@@ -232,12 +236,63 @@ export function App() {
     setEditingMatch(null);
   };
 
-  const handleGenerateKnockouts = () => {
+  const handleGenerateSuperStage = (configOverride: Partial<SuperStageConfig>) => {
     if (!activeTournament) return;
-    const koMatches = generateKnockoutMatches(activeTournament);
+    const { matches: superMatches, config } = generateSuperStageMatches(
+      activeTournament,
+      configOverride
+    );
     setTournaments((prev) =>
       prev.map((t) => {
         if (t.id !== activeTournament.id) return t;
+        const groupOnly = t.matches.filter((m) => m.stage === 'group');
+        return {
+          ...t,
+          postGroupMode: 'super',
+          superStageConfig: config,
+          status: 'super',
+          championTeamId: undefined,
+          matches: [...groupOnly, ...superMatches],
+        };
+      })
+    );
+    setActiveTab('super');
+  };
+
+  const handleGenerateKnockoutsFromSuper = () => {
+    if (!activeTournament) return;
+    const koMatches = generateKnockoutsFromSuperStage(activeTournament);
+    setTournaments((prev) =>
+      prev.map((t) => {
+        if (t.id !== activeTournament.id) return t;
+        const keep = t.matches.filter((m) => m.stage === 'group' || m.stage === 'super');
+        return {
+          ...t,
+          status: 'knockout',
+          championTeamId: undefined,
+          matches: [...keep, ...koMatches],
+        };
+      })
+    );
+    setActiveTab('knockouts');
+  };
+
+  const handleGenerateKnockouts = () => {
+    if (!activeTournament) return;
+    setTournaments((prev) =>
+      prev.map((t) => {
+        if (t.id !== activeTournament.id) return t;
+        if (t.postGroupMode === 'super' && t.matches.some((m) => m.stage === 'super')) {
+          const koMatches = generateKnockoutsFromSuperStage(t);
+          const keep = t.matches.filter((m) => m.stage === 'group' || m.stage === 'super');
+          return {
+            ...t,
+            status: 'knockout',
+            championTeamId: undefined,
+            matches: [...keep, ...koMatches],
+          };
+        }
+        const koMatches = generateKnockoutMatches(t);
         const groupOnly = t.matches.filter((m) => m.stage === 'group');
         return {
           ...t,
@@ -275,7 +330,11 @@ export function App() {
         )
     : [];
 
-  const currentTab = isBilateral && activeTab === 'knockouts' ? 'tables' : activeTab;
+  const currentTab =
+    (isBilateral && (activeTab === 'knockouts' || activeTab === 'super')) ||
+    (isSingleTable && activeTab === 'super')
+      ? 'tables'
+      : activeTab;
 
   return (
     <div className="min-h-screen bg-[#090d16] text-slate-200">
@@ -431,6 +490,14 @@ export function App() {
                         Groups Locked
                       </span>
                     )}
+                    {!isBilateral &&
+                      !isSingleTable &&
+                      activeTournament.postGroupMode === 'super' && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-purple-300">
+                          <Sparkles className="h-3 w-3" />
+                          {activeTournament.superStageConfig?.label || 'Super Stage'}
+                        </span>
+                      )}
                     {(activeTournament.format === 'tri-series' ||
                       activeTournament.format === 'four-team') && (
                       <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-300">
@@ -482,6 +549,15 @@ export function App() {
                   icon: Layers,
                 },
                 { id: 'matches', label: 'Fixtures & Photo Scan', icon: Calendar },
+                ...(!isBilateral && !isSingleTable
+                  ? [
+                      {
+                        id: 'super',
+                        label: activeTournament?.superStageConfig?.label || 'Super Stage',
+                        icon: Sparkles,
+                      },
+                    ]
+                  : []),
                 ...(!isBilateral
                   ? [{ id: 'knockouts', label: 'Knockout Bracket', icon: GitBranch }]
                   : []),
@@ -849,6 +925,15 @@ export function App() {
                     })}
                 </div>
               </div>
+            )}
+
+            {currentTab === 'super' && !isBilateral && !isSingleTable && (
+              <SuperStageView
+                tournament={activeTournament}
+                onGenerateSuperStage={handleGenerateSuperStage}
+                onGenerateKnockoutsFromSuper={handleGenerateKnockoutsFromSuper}
+                onOpenMatch={(m) => setEditingMatch(m)}
+              />
             )}
 
             {currentTab === 'knockouts' && !isBilateral && (

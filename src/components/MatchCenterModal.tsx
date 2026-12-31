@@ -585,6 +585,7 @@ export const MatchCenterModal: React.FC<Props> = ({
       else if (awayGoals > homeGoals) winnerId = awayTeam.id;
       else if (
         match.stage !== 'group' &&
+        match.stage !== 'super' &&
         penaltiesHome !== undefined &&
         penaltiesAway !== undefined
       ) {
@@ -1759,7 +1760,7 @@ export const MatchCenterModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {match.stage !== 'group' && homeGoals === awayGoals && (
+                {match.stage !== 'group' && match.stage !== 'super' && homeGoals === awayGoals && (
                   <div className="mt-4 border-t border-slate-800 pt-4 text-center">
                     <div className="mb-2 text-xs font-semibold text-amber-400">
                       Knockout Draw — Enter Penalty Shootout Score

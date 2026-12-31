@@ -13,6 +13,8 @@ import type {
   GroupCountOption,
   Match,
   SportType,
+  SuperStageConfig,
+  SuperStageEndMode,
   Team,
   TeamCountOption,
   Tournament,
@@ -377,7 +379,10 @@ export function generateBilateralMatches(
  * - Every team plays at most once per round (never 3 consecutive matches)
  * - Home/Away alternates cleanly across rounds for every team
  */
-function buildGroupRounds(groupTeams: Team[]): { homeId: string; awayId: string }[][] {
+function buildGroupRounds(
+  groupTeams: Team[],
+  legs: 1 | 2 = 1
+): { homeId: string; awayId: string }[][] {
   if (groupTeams.length < 2) return [];
   const list: (Team | null)[] = [...groupTeams];
   if (list.length % 2 === 1) list.push(null);
@@ -432,7 +437,7 @@ function buildGroupRounds(groupTeams: Team[]): { homeId: string; awayId: string 
     return penalty;
   };
 
-  return rawRounds.map((pairs) =>
+  const leg1 = rawRounds.map((pairs) =>
     pairs.map(([a, b]) => {
       const pAB = scoreOrientation(a.id, b.id);
       const pBA = scoreOrientation(b.id, a.id);
@@ -444,6 +449,14 @@ function buildGroupRounds(groupTeams: Team[]): { homeId: string; awayId: string 
       return { homeId: home.id, awayId: away.id };
     })
   );
+
+  if (legs === 2) {
+    const leg2 = leg1.map((round) =>
+      round.map((p) => ({ homeId: p.awayId, awayId: p.homeId }))
+    );
+    return [...leg1, ...leg2];
+  }
+  return leg1;
 }
 
 export function generateGroupMatches(
@@ -503,7 +516,8 @@ export function generateGroupMatches(
  */
 export function rebalanceGroupFixtures(tournament: Tournament): Tournament {
   if (tournament.format === 'bilateral') return tournament;
-  const koMatches = tournament.matches.filter((m) => m.stage !== 'group');
+  const superMatches = tournament.matches.filter((m) => m.stage === 'super');
+  const koMatches = tournament.matches.filter((m) => m.stage !== 'group' && m.stage !== 'super');
   const perGroupOrdered: Match[][] = [];
 
   for (let g = 0; g < tournament.groupCount; g++) {
@@ -604,10 +618,11 @@ export function rebalanceGroupFixtures(tournament: Tournament): Tournament {
     }
   }
 
+  const renumberedSuper = superMatches.map((m) => ({ ...m, matchNumber: matchNum++ }));
   const renumberedKo = koMatches.map((m) => ({ ...m, matchNumber: matchNum++ }));
   return {
     ...tournament,
-    matches: [...mergedGroupMatches, ...renumberedKo],
+    matches: [...mergedGroupMatches, ...renumberedSuper, ...renumberedKo],
   };
 }
 
@@ -781,6 +796,353 @@ export function computeFootballGroupStandings(
     if (b.gf !== a.gf) return b.gf - a.gf;
     return b.won - a.won;
   });
+}
+
+function accumulateCricketStandings(
+  teams: Team[],
+  matches: Match[]
+): CricketStandingRow[] {
+  const map = new Map<string, CricketStandingRow>();
+  for (const team of teams) {
+    map.set(team.id, {
+      team,
+      played: 0,
+      won: 0,
+      lost: 0,
+      tied: 0,
+      points: 0,
+      runsFor: 0,
+      ballsFaced: 0,
+      runsAgainst: 0,
+      ballsBowled: 0,
+      nrr: 0,
+    });
+  }
+
+  for (const m of matches) {
+    if (m.status !== 'completed' || !m.cricket || !m.homeTeamId || !m.awayTeamId) continue;
+    const home = map.get(m.homeTeamId);
+    const away = map.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const { homeInnings, awayInnings, maxOvers, isTest, resultOverride } = m.cricket;
+    home.played += 1;
+    away.played += 1;
+
+    if (!isTest) {
+      const maxBalls = maxOvers * 6;
+      const homeBallsFaced =
+        homeInnings.allOut || homeInnings.wickets >= 10
+          ? maxBalls
+          : Math.max(1, parseOversToBalls(homeInnings.overs));
+      const awayBallsFaced =
+        awayInnings.allOut || awayInnings.wickets >= 10
+          ? maxBalls
+          : Math.max(1, parseOversToBalls(awayInnings.overs));
+
+      home.runsFor += homeInnings.runs;
+      home.ballsFaced += homeBallsFaced;
+      home.runsAgainst += awayInnings.runs;
+      home.ballsBowled += awayBallsFaced;
+
+      away.runsFor += awayInnings.runs;
+      away.ballsFaced += awayBallsFaced;
+      away.runsAgainst += homeInnings.runs;
+      away.ballsBowled += homeBallsFaced;
+    }
+
+    const homeTotal = getCricketTotalRuns(m.cricket, 'home');
+    const awayTotal = getCricketTotalRuns(m.cricket, 'away');
+
+    if (isTest && resultOverride === 'draw') {
+      home.tied += 1;
+      away.tied += 1;
+      home.points += 1;
+      away.points += 1;
+    } else if (
+      (isTest && resultOverride === 'home') ||
+      ((!isTest || !resultOverride || resultOverride === 'auto') && homeTotal > awayTotal)
+    ) {
+      home.won += 1;
+      home.points += 2;
+      away.lost += 1;
+    } else if (
+      (isTest && resultOverride === 'away') ||
+      ((!isTest || !resultOverride || resultOverride === 'auto') && awayTotal > homeTotal)
+    ) {
+      away.won += 1;
+      away.points += 2;
+      home.lost += 1;
+    } else {
+      home.tied += 1;
+      away.tied += 1;
+      home.points += 1;
+      away.points += 1;
+    }
+  }
+
+  return Array.from(map.values())
+    .map((r) => {
+      const forRate = r.ballsFaced > 0 ? r.runsFor / (r.ballsFaced / 6) : 0;
+      const againstRate = r.ballsBowled > 0 ? r.runsAgainst / (r.ballsBowled / 6) : 0;
+      return {
+        ...r,
+        nrr: r.played > 0 ? Number((forRate - againstRate).toFixed(3)) : 0,
+      };
+    })
+    .sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.nrr !== a.nrr) return b.nrr - a.nrr;
+      if (b.won !== a.won) return b.won - a.won;
+      return b.runsFor - a.runsFor;
+    });
+}
+
+function accumulateFootballStandings(
+  teams: Team[],
+  matches: Match[]
+): FootballStandingRow[] {
+  const map = new Map<string, FootballStandingRow>();
+  for (const team of teams) {
+    map.set(team.id, {
+      team,
+      played: 0,
+      won: 0,
+      drawn: 0,
+      lost: 0,
+      gf: 0,
+      ga: 0,
+      gd: 0,
+      points: 0,
+    });
+  }
+
+  for (const m of matches) {
+    if (m.status !== 'completed' || !m.football || !m.homeTeamId || !m.awayTeamId) continue;
+    const home = map.get(m.homeTeamId);
+    const away = map.get(m.awayTeamId);
+    if (!home || !away) continue;
+
+    const { homeGoals, awayGoals } = m.football;
+    home.played += 1;
+    away.played += 1;
+    home.gf += homeGoals;
+    home.ga += awayGoals;
+    away.gf += awayGoals;
+    away.ga += homeGoals;
+
+    if (homeGoals > awayGoals) {
+      home.won += 1;
+      home.points += 3;
+      away.lost += 1;
+    } else if (awayGoals > homeGoals) {
+      away.won += 1;
+      away.points += 3;
+      home.lost += 1;
+    } else {
+      home.drawn += 1;
+      away.drawn += 1;
+      home.points += 1;
+      away.points += 1;
+    }
+  }
+
+  return Array.from(map.values())
+    .map((r) => ({ ...r, gd: r.gf - r.ga }))
+    .sort((a, b) => {
+      if (b.points !== a.points) return b.points - a.points;
+      if (b.gd !== a.gd) return b.gd - a.gd;
+      if (b.gf !== a.gf) return b.gf - a.gf;
+      return b.won - a.won;
+    });
+}
+
+function getSuperStageTeamsAndMatches(tournament: Tournament): {
+  teams: Team[];
+  matches: Match[];
+} {
+  const superMatches = tournament.matches.filter((m) => m.stage === 'super');
+  const idSet = new Set<string>(tournament.superStageConfig?.teamIds || []);
+
+  if (idSet.size === 0) {
+    for (const m of superMatches) {
+      if (m.homeTeamId) idSet.add(m.homeTeamId);
+      if (m.awayTeamId) idSet.add(m.awayTeamId);
+    }
+  }
+
+  const teams = tournament.teams.filter((t) => idSet.has(t.id));
+  const carryMatches = tournament.superStageConfig?.carryForwardPoints
+    ? tournament.matches.filter(
+        (m) =>
+          m.stage === 'group' &&
+          m.status === 'completed' &&
+          m.homeTeamId &&
+          m.awayTeamId &&
+          idSet.has(m.homeTeamId) &&
+          idSet.has(m.awayTeamId)
+      )
+    : [];
+
+  return { teams, matches: [...carryMatches, ...superMatches] };
+}
+
+export function computeCricketSuperStandings(tournament: Tournament): CricketStandingRow[] {
+  const { teams, matches } = getSuperStageTeamsAndMatches(tournament);
+  return accumulateCricketStandings(teams, matches);
+}
+
+export function computeFootballSuperStandings(tournament: Tournament): FootballStandingRow[] {
+  const { teams, matches } = getSuperStageTeamsAndMatches(tournament);
+  return accumulateFootballStandings(teams, matches);
+}
+
+export function getQualifiedTeamsForSuper(
+  tournament: Tournament,
+  targetCount: number
+): Team[] {
+  const primary: { team: Team; pos: number; rankScore: number }[] = [];
+  const extras: { team: Team; pos: number; rankScore: number }[] = [];
+
+  for (let g = 0; g < tournament.groupCount; g++) {
+    const scored =
+      tournament.sport === 'cricket'
+        ? computeCricketGroupStandings(tournament, g).map((r, idx) => ({
+            team: r.team,
+            pos: idx + 1,
+            rankScore: r.points * 1000 + r.nrr,
+          }))
+        : computeFootballGroupStandings(tournament, g).map((r, idx) => ({
+            team: r.team,
+            pos: idx + 1,
+            rankScore: r.points * 1000 + r.gd * 10 + r.gf,
+          }));
+
+    scored.forEach((entry, idx) => {
+      if (idx < tournament.qualifiersPerGroup) primary.push(entry);
+      else extras.push(entry);
+    });
+  }
+
+  const sortSeed = (
+    a: { pos: number; rankScore: number },
+    b: { pos: number; rankScore: number }
+  ) => (a.pos !== b.pos ? a.pos - b.pos : b.rankScore - a.rankScore);
+
+  primary.sort(sortSeed);
+  extras.sort(sortSeed);
+
+  const clamped = Math.max(2, Math.min(tournament.teams.length, targetCount));
+  const combined = [...primary, ...extras].slice(0, clamped);
+  return combined.map((c) => c.team);
+}
+
+export function generateSuperStageMatches(
+  tournament: Tournament,
+  overrides?: Partial<SuperStageConfig>
+): { matches: Match[]; config: SuperStageConfig } {
+  const defaultCount = Math.min(
+    tournament.teams.length,
+    Math.max(2, tournament.groupCount * tournament.qualifiersPerGroup)
+  );
+  const teamCount = Math.max(
+    2,
+    Math.min(
+      tournament.teams.length,
+      overrides?.teamCount ?? tournament.superStageConfig?.teamCount ?? defaultCount
+    )
+  );
+  const legs: 1 | 2 = overrides?.legs ?? tournament.superStageConfig?.legs ?? 1;
+  const carryForwardPoints =
+    overrides?.carryForwardPoints ?? tournament.superStageConfig?.carryForwardPoints ?? false;
+  const endMode: SuperStageEndMode =
+    overrides?.endMode ?? tournament.superStageConfig?.endMode ?? (teamCount >= 6 ? 'sf-final' : 'final');
+  const label = overrides?.label ?? tournament.superStageConfig?.label ?? `Super ${teamCount}`;
+
+  const qualifiedTeams = getQualifiedTeamsForSuper(tournament, teamCount);
+  const teamIds = qualifiedTeams.map((t) => t.id);
+
+  const groupMatches = tournament.matches.filter((m) => m.stage === 'group');
+  const completedGroupPairKeys = new Set<string>();
+  if (carryForwardPoints) {
+    for (const m of groupMatches) {
+      if (m.status === 'completed' && m.homeTeamId && m.awayTeamId) {
+        const pairKey = [m.homeTeamId, m.awayTeamId].sort().join('::');
+        completedGroupPairKeys.add(pairKey);
+      }
+    }
+  }
+
+  const rounds = buildGroupRounds(qualifiedTeams, legs);
+  const isTest = Boolean(tournament.seriesIsTest);
+  const fmt = getCricketFormatLabel(tournament.maxOvers, isTest);
+  const fmtBadge = isTest ? 'TEST' : fmt === 'Custom' ? `${tournament.maxOvers} OV` : fmt;
+
+  const matches: Match[] = [];
+  const carriedOnceKeys = new Set<string>();
+  let matchNum = groupMatches.length + 1;
+
+  for (const roundPairs of rounds) {
+    for (const pair of roundPairs) {
+      const pairKey = [pair.homeId, pair.awayId].sort().join('::');
+      if (carryForwardPoints && completedGroupPairKeys.has(pairKey) && !carriedOnceKeys.has(pairKey)) {
+        carriedOnceKeys.add(pairKey);
+        continue;
+      }
+      const m = createGroupMatchObject(
+        0,
+        matchNum++,
+        pair.homeId,
+        pair.awayId,
+        tournament.sport,
+        tournament.maxOvers,
+        { isTest, formatLabel: tournament.sport === 'cricket' ? fmtBadge : undefined }
+      );
+      m.stage = 'super';
+      m.groupIndex = undefined;
+      m.roundLabel = label;
+      matches.push(m);
+    }
+  }
+
+  const config: SuperStageConfig = {
+    label,
+    teamCount: qualifiedTeams.length,
+    legs,
+    carryForwardPoints,
+    endMode,
+    teamIds,
+  };
+
+  return { matches, config };
+}
+
+export function generateKnockoutsFromSuperStage(tournament: Tournament): Match[] {
+  const endMode: SuperStageEndMode = tournament.superStageConfig?.endMode ?? 'final';
+  if (endMode === 'none') return [];
+
+  const rankedTeams =
+    tournament.sport === 'cricket'
+      ? computeCricketSuperStandings(tournament).map((r) => r.team)
+      : computeFootballSuperStandings(tournament).map((r) => r.team);
+
+  if (rankedTeams.length < 2) return [];
+
+  const baseMatchNum =
+    tournament.matches.filter((m) => m.stage === 'group' || m.stage === 'super').length + 1;
+  const koIsTest = Boolean(tournament.seriesIsTest);
+
+  if (endMode === 'sf-final' && rankedTeams.length >= 4) {
+    return [
+      createEmptyKnockoutMatch('sf', 'Semifinal 1', baseMatchNum, tournament.sport, tournament.maxOvers, rankedTeams[0].id, rankedTeams[3].id, koIsTest),
+      createEmptyKnockoutMatch('sf', 'Semifinal 2', baseMatchNum + 1, tournament.sport, tournament.maxOvers, rankedTeams[1].id, rankedTeams[2].id, koIsTest),
+      createEmptyKnockoutMatch('final', 'Final', baseMatchNum + 2, tournament.sport, tournament.maxOvers, undefined, undefined, koIsTest),
+    ];
+  }
+
+  return [
+    createEmptyKnockoutMatch('final', 'Final', baseMatchNum, tournament.sport, tournament.maxOvers, rankedTeams[0].id, rankedTeams[1].id, koIsTest),
+  ];
 }
 
 export interface BilateralFormatBreakdown {
@@ -1116,6 +1478,24 @@ export function propagateKnockoutWinners(tournament: Tournament): Tournament {
       status: allDone ? 'completed' : 'group',
       championTeamId: summary?.isDecided ? summary.leaderTeamId : undefined,
     };
+  }
+
+  if (tournament.postGroupMode === 'super' && tournament.superStageConfig?.endMode === 'none') {
+    const superMatches = matches.filter((m) => m.stage === 'super');
+    const allSuperDone =
+      superMatches.length > 0 && superMatches.every((m) => m.status === 'completed');
+    if (allSuperDone) {
+      const updated = { ...tournament, matches };
+      const topTeam =
+        tournament.sport === 'cricket'
+          ? computeCricketSuperStandings(updated)[0]?.team
+          : computeFootballSuperStandings(updated)[0]?.team;
+      return {
+        ...updated,
+        status: 'completed',
+        championTeamId: topTeam?.id,
+      };
+    }
   }
 
   return {
