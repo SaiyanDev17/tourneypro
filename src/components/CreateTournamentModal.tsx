@@ -31,8 +31,10 @@ interface Props {
 const TEAM_COUNTS: TeamCountOption[] = [6, 8, 10, 12, 16];
 const GROUP_COUNTS: GroupCountOption[] = [2, 4, 6, 8];
 
+type FormatCardId = TournamentFormat | 'super-tournament';
+
 const FORMAT_OPTIONS: {
-  id: TournamentFormat;
+  id: FormatCardId;
   title: string;
   subtitle: string;
   badge: string;
@@ -41,18 +43,21 @@ const FORMAT_OPTIONS: {
   { id: 'tri-series', title: 'Tri-Series', subtitle: 'Single table + Final', badge: '3 Teams' },
   { id: 'four-team', title: '4-Team Series', subtitle: 'Table + Final or SF', badge: '4 Teams' },
   { id: 'tournament', title: 'Tournament', subtitle: 'Groups + Knockouts', badge: '6–16 Teams' },
+  { id: 'super-tournament', title: 'Super 4 / 6 / 8', subtitle: 'Groups + Super Stage', badge: '6–16 Teams' },
 ];
 
-function getDefaultName(sport: SportType, format: TournamentFormat): string {
+function getDefaultName(sport: SportType, format: FormatCardId): string {
   if (sport === 'cricket') {
     if (format === 'bilateral') return 'Bilateral Cricket Series';
     if (format === 'tri-series') return 'Tri-Nation Cricket Series';
     if (format === 'four-team') return '4-Team Quadrangular Series';
+    if (format === 'super-tournament') return 'Cricket 07 Super Stage Cup';
     return 'Cricket 07 Champions Cup';
   }
   if (format === 'bilateral') return 'FIFA 14 Head-to-Head Series';
   if (format === 'tri-series') return 'FIFA 14 Tri-Series Cup';
   if (format === 'four-team') return 'FIFA 14 Four-Team Cup';
+  if (format === 'super-tournament') return 'FIFA 14 Super Stage Cup';
   return 'FIFA 14 Ultimate League';
 }
 
@@ -87,42 +92,58 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
 
   const validGroups = getValidGroupCounts(teamCount);
 
-  const applyFormat = (nextFormat: TournamentFormat, nextSport: SportType = sport) => {
+  const activeCardId: FormatCardId =
+    format === 'tournament' && postGroupMode === 'super' ? 'super-tournament' : format;
+
+  const applyFormat = (nextCard: FormatCardId, nextSport: SportType = sport) => {
+    const nextFormat: TournamentFormat =
+      nextCard === 'super-tournament' ? 'tournament' : nextCard;
     setFormat(nextFormat);
-    setName(getDefaultName(nextSport, nextFormat));
+    setName(getDefaultName(nextSport, nextCard));
     setSeriesIsTest(false);
 
-    if (nextFormat === 'bilateral') {
+    if (nextCard === 'bilateral') {
+      setPostGroupMode('knockout');
       setTeamCount(2);
       setGroupCount(1);
       setQualifiersPerGroup(1);
       setTeams(generateDefaultTeams(2, 1, nextSport));
-    } else if (nextFormat === 'tri-series') {
+    } else if (nextCard === 'tri-series') {
+      setPostGroupMode('knockout');
       setTeamCount(3);
       setGroupCount(1);
       setSeriesLegs(2);
       setQualifiersPerGroup(2);
       setTeams(generateDefaultTeams(3, 1, nextSport));
-    } else if (nextFormat === 'four-team') {
+    } else if (nextCard === 'four-team') {
+      setPostGroupMode('knockout');
       setTeamCount(4);
       setGroupCount(1);
       setSeriesLegs(1);
       setQualifiersPerGroup(2);
       setTeams(generateDefaultTeams(4, 1, nextSport));
     } else {
+      const isSuper = nextCard === 'super-tournament';
+      setPostGroupMode(isSuper ? 'super' : 'knockout');
       const nextCount: TeamCountOption = teamCount >= 6 ? teamCount : 8;
       const valid = getValidGroupCounts(nextCount);
       const nextGroups = valid.includes(groupCount) ? groupCount : valid[0];
+      const maxPerGroup = Math.floor(nextCount / nextGroups);
+      const nextQual: 1 | 2 | 3 =
+        qualifiersPerGroup > maxPerGroup || qualifiersPerGroup === 4
+          ? (Math.max(1, Math.min(2, maxPerGroup)) as 1 | 2 | 3)
+          : (qualifiersPerGroup as 1 | 2 | 3);
       setTeamCount(nextCount);
       setGroupCount(nextGroups);
-      if (qualifiersPerGroup === 4) setQualifiersPerGroup(2);
+      setQualifiersPerGroup(nextQual);
+      if (isSuper) syncSuperDefaults(nextCount, nextGroups, nextQual);
       setTeams(generateDefaultTeams(nextCount, nextGroups, nextSport));
     }
   };
 
   const handleSportChange = (newSport: SportType) => {
     setSport(newSport);
-    setName(getDefaultName(newSport, format));
+    setName(getDefaultName(newSport, activeCardId));
     setTeams(generateDefaultTeams(teamCount, groupCount, newSport));
   };
 
@@ -347,7 +368,9 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
         ? 'Start Tri-Series'
         : format === 'four-team'
           ? 'Start 4-Team Series'
-          : 'Start & Lock Tournament';
+          : activeCardId === 'super-tournament'
+            ? 'Start Super Stage Tournament'
+            : 'Start & Lock Tournament';
 
   const leagueMatchCount =
     format === 'tri-series'
@@ -358,7 +381,7 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-800 bg-slate-900/95 px-6 py-4 backdrop-blur">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
@@ -371,7 +394,7 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
             <div>
               <h2 className="text-lg font-bold text-white">Create New Series / Tournament</h2>
               <p className="text-xs text-slate-400">
-                Choose Bilateral, Tri-Series, 4-Team Series, or full Group Tournament
+                Choose Bilateral, Tri-Series, 4-Team Series, Tournament, or Super 4 / 6 / 8
               </p>
             </div>
           </div>
@@ -428,15 +451,18 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
             <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
               Format
             </label>
-            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
               {FORMAT_OPTIONS.map((opt) => {
-                const active = format === opt.id;
-                const activeStyle =
-                  sport === 'cricket'
+                const active = activeCardId === opt.id;
+                const isSuperCard = opt.id === 'super-tournament';
+                const activeStyle = isSuperCard
+                  ? 'border-amber-500 bg-amber-500/15 ring-1 ring-amber-500'
+                  : sport === 'cricket'
                     ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500'
                     : 'border-sky-500 bg-sky-500/15 ring-1 ring-sky-500';
-                const badgeStyle =
-                  sport === 'cricket'
+                const badgeStyle = isSuperCard
+                  ? 'bg-amber-500/20 text-amber-300'
+                  : sport === 'cricket'
                     ? 'bg-emerald-500/20 text-emerald-300'
                     : 'bg-sky-500/20 text-sky-300';
                 return (
@@ -812,47 +838,18 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
                 </div>
               </div>
 
-              {/* After Group Stage: Direct Knockouts vs Customizable Super Stage */}
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              {/* Super Stage Settings (only for Super 4 / 6 / 8 format card) */}
+              {postGroupMode === 'super' && (
+                <div className="rounded-xl border border-amber-500/30 bg-slate-950/60 p-4 space-y-3">
                   <div>
                     <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                      After Group Stage
+                      Super Stage Settings (Super 4 / 6 / 8)
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      Go straight to knockouts or play a customizable Super 4 / Super 6 / Super 8 round-robin
+                      Pick the Super Stage size, round-robin legs, carry-forward rule, and how it finishes
                     </p>
                   </div>
-                  <div className="flex gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
-                    <button
-                      type="button"
-                      onClick={() => setPostGroupMode('knockout')}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                        postGroupMode === 'knockout'
-                          ? 'bg-emerald-500 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Direct Knockouts
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPostGroupMode('super');
-                        syncSuperDefaults(teamCount, groupCount, qualifiersPerGroup);
-                      }}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                        postGroupMode === 'super'
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Super Stage (4 / 6 / 8)
-                    </button>
-                  </div>
-                </div>
 
-                {postGroupMode === 'super' && (
                   <div className="grid grid-cols-1 gap-3 pt-1 md:grid-cols-3">
                     <div>
                       <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -934,48 +931,48 @@ export const CreateTournamentModal: React.FC<Props> = ({ onClose, onCreate }) =>
                       </label>
                     </div>
                   </div>
-                )}
-
-                {/* Live Format Flow Preview */}
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] font-semibold text-slate-300">
-                  <span className="text-slate-400">Flow:</span>
-                  <span className="rounded bg-slate-800 px-2 py-0.5 text-white">
-                    {teamCount} Teams
-                  </span>
-                  <span className="text-slate-500">→</span>
-                  <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
-                    {groupCount} Groups (~{Math.ceil(teamCount / groupCount)}/grp)
-                  </span>
-                  <span className="text-slate-500">→</span>
-                  <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-300">
-                    Top {qualifiersPerGroup}/grp ({Math.min(teamCount, groupCount * qualifiersPerGroup)} qual)
-                  </span>
-                  <span className="text-slate-500">→</span>
-                  {postGroupMode === 'super' ? (
-                    <>
-                      <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
-                        Super {Math.min(teamCount, superTeamCount)}
-                        {superCarryForward ? ' (Carry Fwd)' : ''}
-                      </span>
-                      <span className="text-slate-500">→</span>
-                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">
-                        {superEndMode === 'sf-final'
-                          ? 'SF + Final'
-                          : superEndMode === 'final'
-                            ? 'Grand Final'
-                            : 'Champion'}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
-                      {Math.min(teamCount, groupCount * qualifiersPerGroup) <= 2
-                        ? 'Grand Final'
-                        : Math.min(teamCount, groupCount * qualifiersPerGroup) <= 4
-                          ? 'Semifinals + Final'
-                          : 'QF + SF + Final'}
-                    </span>
-                  )}
                 </div>
+              )}
+
+              {/* Live Format Flow Preview */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] font-semibold text-slate-300">
+                <span className="text-slate-400">Flow:</span>
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-white">
+                  {teamCount} Teams
+                </span>
+                <span className="text-slate-500">→</span>
+                <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                  {groupCount} Groups (~{Math.ceil(teamCount / groupCount)}/grp)
+                </span>
+                <span className="text-slate-500">→</span>
+                <span className="rounded bg-sky-500/15 px-2 py-0.5 text-sky-300">
+                  Top {qualifiersPerGroup}/grp ({Math.min(teamCount, groupCount * qualifiersPerGroup)} qual)
+                </span>
+                <span className="text-slate-500">→</span>
+                {postGroupMode === 'super' ? (
+                  <>
+                    <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                      Super {Math.min(teamCount, superTeamCount)}
+                      {superCarryForward ? ' (Carry Fwd)' : ''}
+                    </span>
+                    <span className="text-slate-500">→</span>
+                    <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-emerald-300">
+                      {superEndMode === 'sf-final'
+                        ? 'SF + Final'
+                        : superEndMode === 'final'
+                          ? 'Grand Final'
+                          : 'Champion'}
+                    </span>
+                  </>
+                ) : (
+                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-300">
+                    {Math.min(teamCount, groupCount * qualifiersPerGroup) <= 2
+                      ? 'Grand Final'
+                      : Math.min(teamCount, groupCount * qualifiersPerGroup) <= 4
+                        ? 'Semifinals + Final'
+                        : 'QF + SF + Final'}
+                  </span>
+                )}
               </div>
             </div>
           )}
